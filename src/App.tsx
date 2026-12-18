@@ -1,0 +1,131 @@
+import React, { useEffect, useState } from 'react';
+import { apiFetch, clearToken, getToken } from './api';
+import { LoginPage } from './components/LoginPage';
+import { Layout, type NavTab } from './components/Layout';
+import { DashboardPage } from './pages/DashboardPage';
+import { QuotesPage } from './pages/QuotesPage';
+import { SalesPage } from './pages/SalesPage';
+import { ClientsVisitsPage } from './pages/ClientsVisitsPage';
+import { InventoryPage } from './pages/InventoryPage';
+import { PayrollPage } from './pages/PayrollPage';
+import { CreditsPage } from './pages/CreditsPage';
+import { ReportsPage } from './pages/ReportsPage';
+import { AdminSettingsPage } from './pages/AdminSettingsPage';
+import type { AuthUser, CompanySettings } from './types';
+
+const DEFAULT_SETTINGS: CompanySettings = {
+  id: 1,
+  company_name: 'Sistema Integral de Cotizaciones',
+  company_subtitle: 'Ventanas, Puertas, Barandas y Portones',
+  company_phone: '',
+  company_email: '',
+  company_address: '',
+  company_nit: '',
+  currency_symbol: 'Q',
+  tax_rate: 12,
+  default_margin: 30,
+  logo_data_url: '',
+};
+
+export function App() {
+  const [user, setUser] = useState<AuthUser | null>(null);
+  const [checkingAuth, setCheckingAuth] = useState(true);
+  const [settings, setSettings] = useState<CompanySettings>(DEFAULT_SETTINGS);
+  const [activeTab, setActiveTab] = useState<NavTab>('dashboard');
+  const [notifications, setNotifications] = useState<{
+    lowStock: Array<{ id: number; sku: string; name: string; current_stock: number; min_stock: number; unit: string }>;
+    upcomingVisits: Array<{ id: number; title: string; scheduled_date: string; scheduled_time: string; first_name: string; last_name: string }>;
+  }>({ lowStock: [], upcomingVisits: [] });
+
+  const loadBootstrap = async () => {
+    const [sData, nData] = await Promise.all([
+      apiFetch<CompanySettings>('/api/settings'),
+      apiFetch<typeof notifications>('/api/notifications'),
+    ]);
+    setSettings(sData);
+    setNotifications(nData);
+  };
+
+  useEffect(() => {
+    const handleUnauth = () => {
+      setUser(null);
+    };
+    window.addEventListener('sic:unauthorized', handleUnauth);
+
+    const token = getToken();
+    if (!token) {
+      setCheckingAuth(false);
+      return () => window.removeEventListener('sic:unauthorized', handleUnauth);
+    }
+
+    apiFetch<{ user: AuthUser }>('/api/auth/me')
+      .then((res) => {
+        setUser(res.user);
+        const allowed = res.user.permissions?.modules || ['dashboard'];
+        if (res.user.role !== 'super_admin' && !allowed.includes('dashboard') && allowed.length > 0) {
+          setActiveTab(allowed[0] as NavTab);
+        }
+        return loadBootstrap();
+      })
+      .catch(() => {
+        clearToken();
+        setUser(null);
+      })
+      .finally(() => setCheckingAuth(false));
+
+    return () => window.removeEventListener('sic:unauthorized', handleUnauth);
+  }, []);
+
+  const handleLogin = async (loggedUser: AuthUser) => {
+    setUser(loggedUser);
+    const allowed = loggedUser.permissions?.modules || ['dashboard'];
+    if (loggedUser.role !== 'super_admin' && !allowed.includes('dashboard') && allowed.length > 0) {
+      setActiveTab(allowed[0] as NavTab);
+    } else {
+      setActiveTab('dashboard');
+    }
+    await loadBootstrap();
+  };
+
+  const handleLogout = () => {
+    clearToken();
+    setUser(null);
+  };
+
+  if (checkingAuth) {
+    return (
+      <div className="min-h-screen bg-white flex items-center justify-center text-sm text-slate-500">
+        Cargando Sistema Integral de Cotizaciones...
+      </div>
+    );
+  }
+
+  if (!user) {
+    return <LoginPage onLogin={handleLogin} />;
+  }
+
+  return (
+    <Layout
+      user={user}
+      settings={settings}
+      activeTab={activeTab}
+      onSelectTab={setActiveTab}
+      onLogout={handleLogout}
+      notifications={notifications}
+    >
+      {activeTab === 'dashboard' && <DashboardPage user={user} settings={settings} onNavigate={setActiveTab} />}
+      {activeTab === 'quotes' && <QuotesPage user={user} settings={settings} />}
+      {activeTab === 'sales' && <SalesPage user={user} settings={settings} />}
+      {activeTab === 'visits' && <ClientsVisitsPage user={user} settings={settings} />}
+      {activeTab === 'inventory' && <InventoryPage user={user} settings={settings} />}
+      {activeTab === 'payroll' && <PayrollPage settings={settings} />}
+      {activeTab === 'credits' && <CreditsPage settings={settings} />}
+      {activeTab === 'reports' && <ReportsPage settings={settings} />}
+      {activeTab === 'admin' && (
+        <AdminSettingsPage user={user} settings={settings} onSettingsUpdated={setSettings} />
+      )}
+    </Layout>
+  );
+}
+
+export default App;

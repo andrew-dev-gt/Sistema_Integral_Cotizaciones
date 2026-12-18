@@ -1,0 +1,21 @@
+@"
+# Dependencias
+node_modules/
+
+# Compilados y builds
+dist/
+dist-server/
+
+# Variables de entorno y secretos
+.env
+.env.local
+.env.*.local
+
+# Datos locales / Bases de datos
+data/
+
+# Logs y sistema
+*.log
+.DS_Store
+Thumbs.db
+"@ | Out-File -FilePath .gitignore -Encoding utf8
