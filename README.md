@@ -1,0 +1,3 @@
+# Sistema_Integral_Cotizaciones
+
+El proyecto consiste en un sistema web integral para empresas de ventanas, puertas, barandas, portones y trabajos afines que unifica la toma de medidas por cliente y vivienda, el cálculo de cotizaciones según la metodología de costeo del negocio, el control de inventario con alertas de stock mínimo, un calendario de visitas con avisos a trabajadores y acciones rápidas por WhatsApp para notificar, reprogramar o registrar visitas realizadas con comentarios, además de cuatro roles de usuario (Super Admin, Administrador, Vendedor y Lector), métricas KPI y reportes en PDF y Excel.
