@@ -30,6 +30,7 @@ const DEFAULT_SETTINGS: CompanySettings = {
 export function App() {
   const [user, setUser] = useState<AuthUser | null>(null);
   const [checkingAuth, setCheckingAuth] = useState(true);
+  const [inactivityMessage, setInactivityMessage] = useState('');
   const [settings, setSettings] = useState<CompanySettings>(DEFAULT_SETTINGS);
   const [activeTab, setActiveTab] = useState<NavTab>('dashboard');
   const [notifications, setNotifications] = useState<{
@@ -77,6 +78,7 @@ export function App() {
   }, []);
 
   const handleLogin = async (loggedUser: AuthUser) => {
+    setInactivityMessage('');
     setUser(loggedUser);
     const allowed = loggedUser.permissions?.modules || ['dashboard'];
     if (loggedUser.role !== 'super_admin' && !allowed.includes('dashboard') && allowed.length > 0) {
@@ -92,6 +94,31 @@ export function App() {
     setUser(null);
   };
 
+  // Auto-logout after 1 hour (3,600,000 ms) of inactivity
+  useEffect(() => {
+    if (!user) return;
+    const INACTIVITY_LIMIT_MS = 60 * 60 * 1000;
+    let timerId: number;
+
+    const resetTimer = () => {
+      window.clearTimeout(timerId);
+      timerId = window.setTimeout(() => {
+        clearToken();
+        setUser(null);
+        setInactivityMessage('Tu sesión se cerró automáticamente por inactividad (1 hora). Inicia sesión nuevamente.');
+      }, INACTIVITY_LIMIT_MS);
+    };
+
+    const events = ['mousemove', 'mousedown', 'keydown', 'scroll', 'touchstart'];
+    events.forEach((ev) => window.addEventListener(ev, resetTimer, { passive: true }));
+    resetTimer();
+
+    return () => {
+      window.clearTimeout(timerId);
+      events.forEach((ev) => window.removeEventListener(ev, resetTimer));
+    };
+  }, [user]);
+
   if (checkingAuth) {
     return (
       <div className="min-h-screen bg-white flex items-center justify-center text-sm text-slate-500">
@@ -101,7 +128,7 @@ export function App() {
   }
 
   if (!user) {
-    return <LoginPage onLogin={handleLogin} />;
+    return <LoginPage onLogin={handleLogin} inactivityMessage={inactivityMessage} />;
   }
 
   return (

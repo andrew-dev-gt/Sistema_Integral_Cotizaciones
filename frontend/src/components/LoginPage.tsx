@@ -5,11 +5,15 @@ import type { AuthUser } from '../types';
 
 interface LoginPageProps {
   onLogin: (user: AuthUser) => void;
+  inactivityMessage?: string;
 }
 
-export const LoginPage: React.FC<LoginPageProps> = ({ onLogin }) => {
-  const [username, setUsername] = useState('');
+const REMEMBER_USER_KEY = 'sic_remembered_username';
+
+export const LoginPage: React.FC<LoginPageProps> = ({ onLogin, inactivityMessage }) => {
+  const [username, setUsername] = useState(() => localStorage.getItem(REMEMBER_USER_KEY) || '');
   const [password, setPassword] = useState('');
+  const [rememberMe, setRememberMe] = useState(() => Boolean(localStorage.getItem(REMEMBER_USER_KEY)));
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
   const [branding, setBranding] = useState({
@@ -34,8 +38,13 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLogin }) => {
     try {
       const res = await apiFetch<{ token: string; user: AuthUser }>('/api/auth/login', {
         method: 'POST',
-        body: JSON.stringify({ username, password }),
+        body: JSON.stringify({ username, password, rememberMe }),
       });
+      if (rememberMe) {
+        localStorage.setItem(REMEMBER_USER_KEY, username.trim());
+      } else {
+        localStorage.removeItem(REMEMBER_USER_KEY);
+      }
       setToken(res.token);
       onLogin(res.user);
     } catch (err) {
@@ -72,6 +81,11 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLogin }) => {
 
         {/* Form */}
         <form onSubmit={handleSubmit} className="p-6 space-y-4">
+          {inactivityMessage && (
+            <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-xs font-medium">
+              {inactivityMessage}
+            </div>
+          )}
           {error && (
             <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-sm">
               {error}
@@ -86,6 +100,8 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLogin }) => {
               <User className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
+                name="username"
+                autoComplete="username"
                 required
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
@@ -103,6 +119,8 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLogin }) => {
               <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
               <input
                 type="password"
+                name="password"
+                autoComplete="current-password"
                 required
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
@@ -111,6 +129,16 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLogin }) => {
               />
             </div>
           </div>
+
+          <label className="flex items-center gap-2 text-xs text-slate-600 cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={rememberMe}
+              onChange={(e) => setRememberMe(e.target.checked)}
+              className="rounded border-slate-300 text-blue-700 focus:ring-blue-600"
+            />
+            Recordar usuario y mantener sesión activa
+          </label>
 
           <button
             type="submit"

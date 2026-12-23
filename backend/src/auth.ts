@@ -1,6 +1,6 @@
 import type { Request, Response, NextFunction } from 'express';
 import jwt from 'jsonwebtoken';
-import { db } from './db.js';
+import { execute, queryOne } from './db.js';
 
 const JWT_SECRET = process.env.JWT_SECRET || 'sic-super-secret-key-change-in-production-2026';
 
@@ -16,10 +16,6 @@ export const ALL_KPI_KEYS = ['kpi_sales', 'kpi_conversion', 'kpi_visits_stock', 
 export function defaultPermissionsForRole(role: UserRole): UserPermissions {
   switch (role) {
     case 'super_admin':
-      return {
-        modules: ['dashboard', 'quotes', 'sales', 'visits', 'inventory', 'payroll', 'credits', 'reports', 'admin'],
-        kpis: [...ALL_KPI_KEYS],
-      };
     case 'admin':
       return {
         modules: ['dashboard', 'quotes', 'sales', 'visits', 'inventory', 'payroll', 'credits', 'reports', 'admin'],
@@ -67,11 +63,14 @@ export interface AuthRequest extends Request {
   user?: AuthUser;
 }
 
-export function signToken(user: { id: number; username: string; full_name: string; email: string; role: UserRole }): string {
-  return jwt.sign(user, JWT_SECRET, { expiresIn: '12h' });
+export function signToken(
+  user: { id: number; username: string; full_name: string; email: string; role: UserRole },
+  expiresIn: '12h' | '7d' = '12h'
+): string {
+  return jwt.sign(user, JWT_SECRET, { expiresIn });
 }
 
-export function authenticate(req: AuthRequest, res: Response, next: NextFunction) {
+export async function authenticate(req: AuthRequest, res: Response, next: NextFunction) {
   const authHeader = req.headers.authorization;
   if (!authHeader || !authHeader.startsWith('Bearer ')) {
     res.status(401).json({ error: 'No autorizado. Inicie sesión.' });
@@ -81,19 +80,16 @@ export function authenticate(req: AuthRequest, res: Response, next: NextFunction
   const token = authHeader.slice(7);
   try {
     const decoded = jwt.verify(token, JWT_SECRET) as { id: number };
-    const dbUser = db
-      .prepare('SELECT id, username, full_name, email, role, active, permissions_json FROM users WHERE id = ?')
-      .get(decoded.id) as
-      | {
-          id: number;
-          username: string;
-          full_name: string;
-          email: string;
-          role: UserRole;
-          active: number;
-          permissions_json: string;
-        }
-      | undefined;
+    const dbUser = await queryOne<{
+      id: number;
+      username: string;
+      full_name: string;
+      email: string;
+      role: UserRole;
+      active: number;
+      permissions_json: string;
+    }>('SELECT id, username, full_name, email, role, active, permissions_json FROM users WHERE id = ?', [decoded.id]);
+
     if (!dbUser || !dbUser.active) {
       res.status(401).json({ error: 'Usuario inactivo o no encontrado.' });
       return;
@@ -126,16 +122,16 @@ export function requireRole(...allowedRoles: UserRole[]) {
   };
 }
 
-export function logAudit(user: AuthUser | undefined, action: string, module: string, details = '') {
+export async function logAudit(user: AuthUser | undefined, action: string, module: string, details = '') {
   try {
-    db.prepare('INSERT INTO audit_logs (user_id, user_name, action, module, details) VALUES (?, ?, ?, ?, ?)').run(
+    await execute('INSERT INTO audit_logs (user_id, user_name, action, module, details) VALUES (?, ?, ?, ?, ?)', [
       user?.id ?? null,
       user?.full_name ?? 'Sistema',
       action,
       module,
-      details
-    );
+      details,
+    ]);
   } catch {
-    // Non-blocking audit logging
+    // Non-blocking
   }
 }
