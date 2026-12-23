@@ -4,14 +4,71 @@ import { execute, queryOne } from './db.js';
 
 const JWT_SECRET = process.env.JWT_SECRET || 'sic-super-secret-key-change-in-production-2026';
 
-export type UserRole = 'super_admin' | 'admin' | 'vendedor' | 'lector';
+export type UserRole = 'super_admin' | 'admin' | 'vendedor' | 'lector' | 'taller';
+
+export interface CrudPermission {
+  view: boolean;
+  create: boolean;
+  edit: boolean;
+  delete: boolean;
+}
 
 export interface UserPermissions {
   modules: string[];
   kpis: string[];
+  actions: Record<string, CrudPermission>;
 }
 
 export const ALL_KPI_KEYS = ['kpi_sales', 'kpi_conversion', 'kpi_visits_stock', 'kpi_categories', 'kpi_sellers', 'kpi_finance'];
+export const ALL_CRUD_MODULES = ['quotes', 'sales', 'clients', 'visits', 'inventory', 'payroll', 'credits', 'reports', 'admin'];
+
+function buildActions(role: UserRole): Record<string, CrudPermission> {
+  const full = { view: true, create: true, edit: true, delete: true };
+  const readOnly = { view: true, create: false, edit: false, delete: false };
+  const none = { view: false, create: false, edit: false, delete: false };
+
+  if (role === 'super_admin' || role === 'admin') {
+    return Object.fromEntries(ALL_CRUD_MODULES.map((m) => [m, { ...full }]));
+  }
+  if (role === 'vendedor') {
+    return {
+      quotes: { view: true, create: true, edit: true, delete: false },
+      sales: { view: true, create: true, edit: false, delete: false },
+      clients: { view: true, create: true, edit: true, delete: false },
+      visits: { view: true, create: true, edit: true, delete: false },
+      inventory: { view: true, create: false, edit: false, delete: false },
+      payroll: { view: true, create: false, edit: false, delete: false },
+      credits: { ...none },
+      reports: { ...readOnly },
+      admin: { ...none },
+    };
+  }
+  if (role === 'taller') {
+    return {
+      quotes: { ...readOnly },
+      sales: { ...none },
+      clients: { ...none },
+      visits: { ...readOnly },
+      inventory: { ...none },
+      payroll: { ...none },
+      credits: { ...none },
+      reports: { ...none },
+      admin: { ...none },
+    };
+  }
+  // lector
+  return {
+    quotes: { ...readOnly },
+    sales: { ...none },
+    clients: { ...readOnly },
+    visits: { ...readOnly },
+    inventory: { ...readOnly },
+    payroll: { ...none },
+    credits: { ...none },
+    reports: { ...readOnly },
+    admin: { ...none },
+  };
+}
 
 export function defaultPermissionsForRole(role: UserRole): UserPermissions {
   switch (role) {
@@ -20,33 +77,43 @@ export function defaultPermissionsForRole(role: UserRole): UserPermissions {
       return {
         modules: ['dashboard', 'quotes', 'sales', 'visits', 'inventory', 'payroll', 'credits', 'reports', 'admin'],
         kpis: [...ALL_KPI_KEYS],
+        actions: buildActions(role),
       };
     case 'vendedor':
       return {
         modules: ['dashboard', 'quotes', 'sales', 'visits', 'inventory', 'payroll', 'reports'],
         kpis: ['kpi_sales', 'kpi_conversion', 'kpi_visits_stock', 'kpi_categories', 'kpi_sellers'],
+        actions: buildActions(role),
+      };
+    case 'taller':
+      return {
+        modules: ['quotes', 'visits'],
+        kpis: [],
+        actions: buildActions(role),
       };
     case 'lector':
       return {
         modules: ['dashboard', 'quotes', 'visits', 'inventory', 'reports'],
         kpis: ['kpi_visits_stock', 'kpi_categories'],
+        actions: buildActions(role),
       };
   }
 }
 
 export function parsePermissions(role: UserRole, jsonStr?: string | null): UserPermissions {
+  const def = defaultPermissionsForRole(role);
   if (!jsonStr || !jsonStr.trim()) {
-    return defaultPermissionsForRole(role);
+    return def;
   }
   try {
     const parsed = JSON.parse(jsonStr) as Partial<UserPermissions>;
-    const def = defaultPermissionsForRole(role);
     return {
       modules: Array.isArray(parsed.modules) ? parsed.modules : def.modules,
       kpis: Array.isArray(parsed.kpis) ? parsed.kpis : def.kpis,
+      actions: parsed.actions && typeof parsed.actions === 'object' ? { ...def.actions, ...parsed.actions } : def.actions,
     };
   } catch {
-    return defaultPermissionsForRole(role);
+    return def;
   }
 }
 

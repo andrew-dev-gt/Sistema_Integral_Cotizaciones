@@ -17,6 +17,7 @@ import {
   Clock,
   Building2,
 } from 'lucide-react';
+import { Footer } from './Footer';
 import type { AuthUser, CompanySettings, UserRole } from '../types';
 
 export type NavTab =
@@ -40,6 +41,7 @@ interface LayoutProps {
   settings: CompanySettings;
   activeTab: NavTab;
   onSelectTab: (tab: NavTab) => void;
+  onAlertSelect: (tab: NavTab, targetId: number) => void;
   onLogout: () => void;
   notifications: NotificationPayload;
   children: React.ReactNode;
@@ -50,6 +52,7 @@ const ROLE_LABELS: Record<UserRole, string> = {
   admin: 'Administrador',
   vendedor: 'Vendedor / Técnico',
   lector: 'Lector',
+  taller: 'Taller',
 };
 
 export const Layout: React.FC<LayoutProps> = ({
@@ -57,6 +60,7 @@ export const Layout: React.FC<LayoutProps> = ({
   settings,
   activeTab,
   onSelectTab,
+  onAlertSelect,
   onLogout,
   notifications,
   children,
@@ -80,7 +84,7 @@ export const Layout: React.FC<LayoutProps> = ({
     { id: 'payroll', label: 'Planillas y Sueldos', icon: <Wallet className="w-4 h-4" /> },
     { id: 'credits', label: 'Créditos y Cuentas', icon: <Landmark className="w-4 h-4" /> },
     { id: 'reports', label: 'Reportes PDF / Excel', icon: <BarChart3 className="w-4 h-4" /> },
-    { id: 'admin', label: 'Roles y Permisos', icon: <Settings className="w-4 h-4" /> },
+    { id: 'admin', label: 'Roles y Configuración', icon: <Settings className="w-4 h-4" /> },
   ];
 
   const allowedModules = user.permissions?.modules || [];
@@ -148,8 +152,7 @@ export const Layout: React.FC<LayoutProps> = ({
       </aside>
 
       {/* Main Content Wrapper */}
-      <div className="flex-1 lg:pl-64 flex flex-col min-h-screen pb-16 lg:pb-0">
-        {/* Top Navbar */}
+      <div className="flex-1 lg:pl-64 flex flex-col min-h-screen pb-14 lg:pb-0">
         <header className="sticky top-0 z-20 h-16 bg-white/95 backdrop-blur border-b border-slate-200 px-4 sm:px-6 flex items-center justify-between">
           <div className="flex items-center gap-3">
             <button
@@ -174,7 +177,6 @@ export const Layout: React.FC<LayoutProps> = ({
               {ROLE_LABELS[user.role]}
             </span>
 
-            {/* Notification Bell */}
             <button
               onClick={() => setNotifOpen((v) => !v)}
               className="relative p-2 rounded-xl bg-white border border-slate-200 text-slate-600 hover:bg-slate-50 transition cursor-pointer"
@@ -203,7 +205,7 @@ export const Layout: React.FC<LayoutProps> = ({
                       key={`v-${v.id}`}
                       onClick={() => {
                         setNotifOpen(false);
-                        handleNav('visits');
+                        onAlertSelect('visits', v.id);
                       }}
                       className="p-2.5 rounded-xl bg-blue-50/70 border border-blue-100 flex items-start gap-2.5 cursor-pointer hover:bg-blue-50"
                     >
@@ -221,7 +223,7 @@ export const Layout: React.FC<LayoutProps> = ({
                       key={`s-${s.id}`}
                       onClick={() => {
                         setNotifOpen(false);
-                        handleNav('inventory');
+                        onAlertSelect('inventory', s.id);
                       }}
                       className="p-2.5 rounded-xl bg-amber-50 border border-amber-200 flex items-start gap-2.5 cursor-pointer hover:bg-amber-100/70"
                     >
@@ -240,8 +242,8 @@ export const Layout: React.FC<LayoutProps> = ({
           </div>
         </header>
 
-        {/* Page Body */}
         <main className="flex-1 p-4 sm:p-6 max-w-7xl w-full mx-auto">{children}</main>
+        <Footer />
       </div>
 
       {/* Floating Notification Pop-up */}
@@ -262,7 +264,7 @@ export const Layout: React.FC<LayoutProps> = ({
                 key={`pop-v-${v.id}`}
                 onClick={() => {
                   setPopupDismissed(true);
-                  handleNav('visits');
+                  onAlertSelect('visits', v.id);
                 }}
                 className="w-full text-left p-2 rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-900 transition cursor-pointer"
               >
@@ -275,7 +277,7 @@ export const Layout: React.FC<LayoutProps> = ({
                 key={`pop-s-${s.id}`}
                 onClick={() => {
                   setPopupDismissed(true);
-                  handleNav('inventory');
+                  onAlertSelect('inventory', s.id);
                 }}
                 className="w-full text-left p-2 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-900 transition cursor-pointer"
               >

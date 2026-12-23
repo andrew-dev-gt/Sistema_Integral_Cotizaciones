@@ -1,6 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { apiFetch, clearToken, getToken } from './api';
 import { LoginPage } from './components/LoginPage';
+import { MaintenancePage } from './components/MaintenancePage';
+import { GlobalPreloader } from './components/GlobalPreloader';
 import { Layout, type NavTab } from './components/Layout';
 import { DashboardPage } from './pages/DashboardPage';
 import { QuotesPage } from './pages/QuotesPage';
@@ -28,15 +30,24 @@ const DEFAULT_SETTINGS: CompanySettings = {
 };
 
 export function App() {
+  const [pathname, setPathname] = useState(() => window.location.pathname);
   const [user, setUser] = useState<AuthUser | null>(null);
   const [checkingAuth, setCheckingAuth] = useState(true);
   const [inactivityMessage, setInactivityMessage] = useState('');
   const [settings, setSettings] = useState<CompanySettings>(DEFAULT_SETTINGS);
   const [activeTab, setActiveTab] = useState<NavTab>('dashboard');
+  const [focusedVisitId, setFocusedVisitId] = useState<number | null>(null);
+  const [focusedInventoryId, setFocusedInventoryId] = useState<number | null>(null);
   const [notifications, setNotifications] = useState<{
     lowStock: Array<{ id: number; sku: string; name: string; current_stock: number; min_stock: number; unit: string }>;
     upcomingVisits: Array<{ id: number; title: string; scheduled_date: string; scheduled_time: string; first_name: string; last_name: string }>;
   }>({ lowStock: [], upcomingVisits: [] });
+
+  useEffect(() => {
+    const onPop = () => setPathname(window.location.pathname);
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+  }, []);
 
   const loadBootstrap = async () => {
     const [sData, nData] = await Promise.all([
@@ -92,6 +103,19 @@ export function App() {
   const handleLogout = () => {
     clearToken();
     setUser(null);
+    if (window.location.pathname !== '/login') {
+      window.history.pushState({}, '', '/login');
+      setPathname('/login');
+    }
+  };
+
+  const handleAlertSelect = (tab: NavTab, targetId: number) => {
+    setActiveTab(tab);
+    if (tab === 'visits') {
+      setFocusedVisitId(targetId);
+    } else if (tab === 'inventory') {
+      setFocusedInventoryId(targetId);
+    }
   };
 
   // Auto-logout after 1 hour (3,600,000 ms) of inactivity
@@ -119,39 +143,75 @@ export function App() {
     };
   }, [user]);
 
+  // Root route (/) shows Maintenance / Coming Soon page
+  if (pathname === '/' || pathname === '') {
+    return (
+      <>
+        <GlobalPreloader />
+        <MaintenancePage />
+      </>
+    );
+  }
+
   if (checkingAuth) {
     return (
-      <div className="min-h-screen bg-white flex items-center justify-center text-sm text-slate-500">
-        Cargando Sistema Integral de Cotizaciones...
-      </div>
+      <>
+        <GlobalPreloader />
+        <div className="min-h-screen bg-white flex items-center justify-center text-sm text-slate-500">
+          Cargando Sistema Integral de Cotizaciones...
+        </div>
+      </>
     );
   }
 
   if (!user) {
-    return <LoginPage onLogin={handleLogin} inactivityMessage={inactivityMessage} />;
+    return (
+      <>
+        <GlobalPreloader />
+        <LoginPage onLogin={handleLogin} inactivityMessage={inactivityMessage} />
+      </>
+    );
   }
 
   return (
-    <Layout
-      user={user}
-      settings={settings}
-      activeTab={activeTab}
-      onSelectTab={setActiveTab}
-      onLogout={handleLogout}
-      notifications={notifications}
-    >
-      {activeTab === 'dashboard' && <DashboardPage user={user} settings={settings} onNavigate={setActiveTab} />}
-      {activeTab === 'quotes' && <QuotesPage user={user} settings={settings} />}
-      {activeTab === 'sales' && <SalesPage user={user} settings={settings} />}
-      {activeTab === 'visits' && <ClientsVisitsPage user={user} settings={settings} />}
-      {activeTab === 'inventory' && <InventoryPage user={user} settings={settings} />}
-      {activeTab === 'payroll' && <PayrollPage settings={settings} />}
-      {activeTab === 'credits' && <CreditsPage settings={settings} />}
-      {activeTab === 'reports' && <ReportsPage settings={settings} />}
-      {activeTab === 'admin' && (
-        <AdminSettingsPage user={user} settings={settings} onSettingsUpdated={setSettings} />
-      )}
-    </Layout>
+    <>
+      <GlobalPreloader />
+      <Layout
+        user={user}
+        settings={settings}
+        activeTab={activeTab}
+        onSelectTab={setActiveTab}
+        onAlertSelect={handleAlertSelect}
+        onLogout={handleLogout}
+        notifications={notifications}
+      >
+        {activeTab === 'dashboard' && <DashboardPage user={user} settings={settings} onNavigate={setActiveTab} />}
+        {activeTab === 'quotes' && <QuotesPage user={user} settings={settings} />}
+        {activeTab === 'sales' && <SalesPage user={user} settings={settings} />}
+        {activeTab === 'visits' && (
+          <ClientsVisitsPage
+            user={user}
+            settings={settings}
+            focusedVisitId={focusedVisitId}
+            onClearFocusedVisit={() => setFocusedVisitId(null)}
+          />
+        )}
+        {activeTab === 'inventory' && (
+          <InventoryPage
+            user={user}
+            settings={settings}
+            focusedItemId={focusedInventoryId}
+            onClearFocusedItem={() => setFocusedInventoryId(null)}
+          />
+        )}
+        {activeTab === 'payroll' && <PayrollPage settings={settings} />}
+        {activeTab === 'credits' && <CreditsPage settings={settings} />}
+        {activeTab === 'reports' && <ReportsPage settings={settings} />}
+        {activeTab === 'admin' && (
+          <AdminSettingsPage user={user} settings={settings} onSettingsUpdated={setSettings} />
+        )}
+      </Layout>
+    </>
   );
 }
 

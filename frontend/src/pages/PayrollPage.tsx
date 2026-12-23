@@ -1,8 +1,8 @@
 import React, { useEffect, useState } from 'react';
-import { Wallet, Plus, Calendar, FileSpreadsheet, X, Search, Pencil, Trash2, AlertOctagon } from 'lucide-react';
+import { Wallet, Plus, Calendar, FileSpreadsheet, X, Search, Pencil, Trash2, AlertOctagon, History } from 'lucide-react';
 import { apiFetch } from '../api';
 import { exportToExcel, formatCurrency } from '../utils/exports';
-import type { CompanySettings, PayrollPayment, UserRecord } from '../types';
+import type { CompanySettings, PayrollHistoryEntry, PayrollPayment, UserRecord } from '../types';
 
 interface PayrollPageProps {
   settings: CompanySettings;
@@ -12,6 +12,7 @@ export const PayrollPage: React.FC<PayrollPageProps> = ({ settings }) => {
   const [isAdmin, setIsAdmin] = useState(false);
   const [employees, setEmployees] = useState<UserRecord[]>([]);
   const [payments, setPayments] = useState<PayrollPayment[]>([]);
+  const [history, setHistory] = useState<PayrollHistoryEntry[]>([]);
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('todos');
   const [toast, setToast] = useState('');
@@ -45,10 +46,16 @@ export const PayrollPage: React.FC<PayrollPageProps> = ({ settings }) => {
   };
 
   const load = async () => {
-    const res = await apiFetch<{ isAdmin: boolean; employees: UserRecord[]; payments: PayrollPayment[] }>('/api/payroll/summary');
+    const res = await apiFetch<{
+      isAdmin: boolean;
+      employees: UserRecord[];
+      payments: PayrollPayment[];
+      history?: PayrollHistoryEntry[];
+    }>('/api/payroll/summary');
     setIsAdmin(res.isAdmin);
     setEmployees(res.employees);
     setPayments(res.payments);
+    setHistory(res.history || []);
   };
 
   useEffect(() => {
@@ -77,7 +84,7 @@ export const PayrollPage: React.FC<PayrollPageProps> = ({ settings }) => {
       user_id: p.user_id,
       payment_type: p.payment_type,
       remuneration_scheme: p.remuneration_scheme,
-      amount: p.amount,
+      amount: Number(p.amount || 0),
       payment_date: p.payment_date,
       next_scheduled_date: p.next_scheduled_date || '',
       project_ref: p.project_ref || '',
@@ -91,11 +98,11 @@ export const PayrollPage: React.FC<PayrollPageProps> = ({ settings }) => {
     e.preventDefault();
     if (editingPaymentId) {
       await apiFetch(`/api/payroll/payments/${editingPaymentId}`, { method: 'PUT', body: JSON.stringify(form) });
-      showToast(form.status === 'pagado' ? '¡Sueldo pagado en totalidad y actualizado con éxito!' : 'Registro de planilla actualizado.');
+      showToast(form.status === 'pagado' ? '¡Sueldo pagado y actualizado con éxito!' : 'Registro de planilla actualizado.');
     } else {
       if (!form.user_id) return alert('Seleccione un colaborador.');
       await apiFetch('/api/payroll/payments', { method: 'POST', body: JSON.stringify(form) });
-      showToast(form.status === 'pagado' ? '¡Sueldo pagado en totalidad y registrado con éxito!' : 'Pago programado registrado.');
+      showToast(form.status === 'pagado' ? '¡Sueldo pagado y registrado con éxito!' : 'Pago programado registrado.');
     }
     setShowModal(false);
     await load();
@@ -110,7 +117,7 @@ export const PayrollPage: React.FC<PayrollPageProps> = ({ settings }) => {
     });
     setAdjustPayment(null);
     setAdjustForm({ action_type: 'descontado', deduction_amount: 0, justification: '' });
-    showToast('Descuento / anulación registrada con su justificación.');
+    showToast('Descuento aplicado correctamente manteniendo el saldo restante.');
     await load();
   };
 
@@ -127,8 +134,11 @@ export const PayrollPage: React.FC<PayrollPageProps> = ({ settings }) => {
     return text.includes(search.toLowerCase());
   });
 
-  const totalPaid = filtered.filter((p) => p.status === 'pagado').reduce((s, p) => s + p.amount, 0);
-  const totalScheduled = filtered.filter((p) => p.status === 'programado').reduce((s, p) => s + p.amount, 0);
+  // Include 'pagado' and 'descontado' (remaining paid amount) in totalPaid so deducting doesn't wipe total!
+  const totalPaid = filtered
+    .filter((p) => p.status === 'pagado' || p.status === 'descontado')
+    .reduce((s, p) => s + Number(p.amount || 0), 0);
+  const totalScheduled = filtered.filter((p) => p.status === 'programado').reduce((s, p) => s + Number(p.amount || 0), 0);
 
   return (
     <div className="space-y-5">
@@ -148,7 +158,7 @@ export const PayrollPage: React.FC<PayrollPageProps> = ({ settings }) => {
             </h2>
             <p className="text-xs text-slate-500 mt-0.5">
               {isAdmin
-                ? 'Control de desembolsos, descuentos/anulaciones con justificación y esquemas flexibles.'
+                ? 'Control de desembolsos, descuentos con justificación e historial de cambios.'
                 : 'Consulta privada de su historial salarial, montos recibidos y próximas fechas programadas.'}
             </p>
           </div>
@@ -163,8 +173,8 @@ export const PayrollPage: React.FC<PayrollPageProps> = ({ settings }) => {
                     filtered.map((p) => ({
                       Colaborador: p.employee_name || '-',
                       Esquema: p.remuneration_scheme,
-                      Monto_Final: p.amount,
-                      Descuento: p.deduction_amount || 0,
+                      Monto_Final: Number(p.amount || 0),
+                      Descuento: Number(p.deduction_amount || 0),
                       Fecha_Pago: p.payment_date,
                       Estado: p.status,
                       Justificación: p.justification || '',
@@ -179,7 +189,7 @@ export const PayrollPage: React.FC<PayrollPageProps> = ({ settings }) => {
               </button>
               <button onClick={openNew} className="px-4 py-2 rounded-xl bg-blue-700 hover:bg-blue-800 text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer">
                 <Plus className="w-4 h-4" />
-                Registrar Pago
+                Agregar Pago
               </button>
             </div>
           )}
@@ -188,12 +198,7 @@ export const PayrollPage: React.FC<PayrollPageProps> = ({ settings }) => {
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
           <div className="relative">
             <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-            <input
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Buscar por colaborador, obra o justificación..."
-              className="w-full pl-9 pr-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs"
-            />
+            <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Buscar por colaborador, obra o justificación..." className="w-full pl-9 pr-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs" />
           </div>
           <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className="px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs">
             <option value="todos">Estado: Todos</option>
@@ -208,7 +213,7 @@ export const PayrollPage: React.FC<PayrollPageProps> = ({ settings }) => {
       {/* Summary Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
         <div className="bg-white rounded-2xl border border-slate-200 p-5">
-          <p className="text-xs font-semibold text-slate-500 uppercase">Total Pagado</p>
+          <p className="text-xs font-semibold text-slate-500 uppercase">Total Pagado (Neto)</p>
           <p className="text-2xl font-bold text-slate-900 mt-2">{formatCurrency(totalPaid, sym)}</p>
         </div>
         <div className="bg-white rounded-2xl border border-slate-200 p-5">
@@ -231,7 +236,7 @@ export const PayrollPage: React.FC<PayrollPageProps> = ({ settings }) => {
       <div className="bg-white rounded-2xl border border-slate-200 p-5">
         <div className="flex items-center gap-2 mb-3">
           <Wallet className="w-4 h-4 text-blue-700" />
-          <h3 className="text-sm font-bold text-slate-900">Historial de Pagos, Descuentos y Desembolsos</h3>
+          <h3 className="text-sm font-bold text-slate-900">Pagos y Desembolsos</h3>
         </div>
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs">
@@ -242,7 +247,7 @@ export const PayrollPage: React.FC<PayrollPageProps> = ({ settings }) => {
                 <th className="pb-2">Esquema</th>
                 <th className="pb-2">Detalle / Justificación</th>
                 <th className="pb-2">Estado</th>
-                <th className="pb-2 text-right">Monto</th>
+                <th className="pb-2 text-right">Monto Neto</th>
                 {isAdmin && <th className="pb-2 text-right">Acciones</th>}
               </tr>
             </thead>
@@ -257,43 +262,22 @@ export const PayrollPage: React.FC<PayrollPageProps> = ({ settings }) => {
                     {p.notes ? <span className="block text-[11px] text-slate-400">{p.notes}</span> : null}
                     {p.justification ? (
                       <span className="block text-[11px] text-rose-600 font-medium">
-                        Justificación ({formatCurrency(p.deduction_amount || 0, sym)} desc.): {p.justification}
+                        Descuento ({formatCurrency(Number(p.deduction_amount || 0), sym)}): {p.justification}
                       </span>
                     ) : null}
                   </td>
                   <td className="py-2.5">
-                    <span
-                      className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
-                        p.status === 'pagado'
-                          ? 'bg-emerald-50 text-emerald-700'
-                          : p.status === 'programado'
-                          ? 'bg-blue-50 text-blue-700'
-                          : 'bg-rose-50 text-rose-700'
-                      }`}
-                    >
+                    <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${p.status === 'pagado' ? 'bg-emerald-50 text-emerald-700' : p.status === 'programado' ? 'bg-blue-50 text-blue-700' : 'bg-amber-50 text-amber-800'}`}>
                       {p.status}
                     </span>
                   </td>
-                  <td className="py-2.5 text-right font-bold text-slate-900">{formatCurrency(p.amount, sym)}</td>
+                  <td className="py-2.5 text-right font-bold text-slate-900">{formatCurrency(Number(p.amount || 0), sym)}</td>
                   {isAdmin && (
                     <td className="py-2.5 text-right">
                       <div className="inline-flex items-center gap-1">
-                        <button onClick={() => openEdit(p)} className="p-1 text-slate-500 hover:text-blue-700 cursor-pointer" title="Editar">
-                          <Pencil className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          onClick={() => {
-                            setAdjustPayment(p);
-                            setAdjustForm({ action_type: 'descontado', deduction_amount: 0, justification: '' });
-                          }}
-                          className="p-1 text-amber-600 hover:text-amber-800 cursor-pointer"
-                          title="Descontar o Anular con justificación"
-                        >
-                          <AlertOctagon className="w-3.5 h-3.5" />
-                        </button>
-                        <button onClick={() => handleDelete(p.id)} className="p-1 text-rose-500 hover:text-rose-700 cursor-pointer" title="Eliminar">
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
+                        <button onClick={() => openEdit(p)} className="p-1 text-slate-500 hover:text-blue-700 cursor-pointer" title="Editar"><Pencil className="w-3.5 h-3.5" /></button>
+                        <button onClick={() => { setAdjustPayment(p); setAdjustForm({ action_type: 'descontado', deduction_amount: 0, justification: '' }); }} className="p-1 text-amber-600 hover:text-amber-800 cursor-pointer" title="Descontar o Anular"><AlertOctagon className="w-3.5 h-3.5" /></button>
+                        <button onClick={() => handleDelete(p.id)} className="p-1 text-rose-500 hover:text-rose-700 cursor-pointer" title="Eliminar"><Trash2 className="w-3.5 h-3.5" /></button>
                       </div>
                     </td>
                   )}
@@ -304,56 +288,105 @@ export const PayrollPage: React.FC<PayrollPageProps> = ({ settings }) => {
         </div>
       </div>
 
+      {/* Payroll Change History (Admin) */}
+      {isAdmin && (
+        <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-3">
+          <div className="flex items-center gap-2">
+            <History className="w-4 h-4 text-blue-700" />
+            <h3 className="text-sm font-bold text-slate-900">Historial de Cambios en Planilla</h3>
+          </div>
+          {history.length === 0 ? (
+            <p className="text-xs text-slate-500">Sin cambios registrados aún.</p>
+          ) : (
+            <div className="space-y-2 max-h-60 overflow-y-auto">
+              {history.map((h) => (
+                <div key={h.id} className="p-2.5 rounded-xl bg-slate-50 border border-slate-100 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-1">
+                  <div>
+                    <strong className="text-slate-800">{h.user_name}:</strong> <span className="text-slate-600">{h.action_summary}</span>
+                  </div>
+                  <span className="text-[11px] text-slate-400">{h.created_at.slice(0, 16)}</span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Modal Register / Edit Payment */}
       {showModal && (
         <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl w-full max-w-md p-5 space-y-4 shadow-xl">
-            <div className="flex justify-between items-center border-b border-slate-100 pb-3">
-              <h3 className="text-base font-bold text-slate-900">{editingPaymentId ? 'Editar Registro de Planilla' : 'Registrar Pago / Desembolso'}</h3>
+            <div className="flex justify-between items-start border-b border-slate-100 pb-3">
+              <div>
+                <h3 className="text-base font-bold text-slate-900">{editingPaymentId ? 'Editar Registro de Planilla' : 'Agregar Pago de Planilla'}</h3>
+                <p className="text-xs text-slate-500">Registra o actualiza un desembolso de sueldo, bono o pago por obra.</p>
+              </div>
               <button onClick={() => setShowModal(false)}><X className="w-5 h-5 text-slate-400" /></button>
             </div>
             <form onSubmit={handleSave} className="space-y-3">
               {!editingPaymentId && (
-                <select
-                  required
-                  value={form.user_id}
-                  onChange={(e) => {
-                    const uid = Number(e.target.value);
-                    const emp = employees.find((x) => x.id === uid);
-                    setForm({ ...form, user_id: uid, remuneration_scheme: emp?.remuneration_type || 'mensual', amount: emp?.base_salary || 0 });
-                  }}
-                  className="w-full px-3 py-2 border border-slate-200 rounded-xl text-sm bg-white"
-                >
-                  <option value={0}>-- Seleccionar Colaborador --</option>
-                  {employees.map((emp) => (
-                    <option key={emp.id} value={emp.id}>{emp.full_name}</option>
-                  ))}
-                </select>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Colaborador *</label>
+                  <select
+                    required
+                    value={form.user_id}
+                    onChange={(e) => {
+                      const uid = Number(e.target.value);
+                      const emp = employees.find((x) => x.id === uid);
+                      setForm({ ...form, user_id: uid, remuneration_scheme: emp?.remuneration_type || 'mensual', amount: Number(emp?.base_salary || 0) });
+                    }}
+                    className="w-full px-3 py-2 border border-slate-200 rounded-xl text-sm bg-white"
+                  >
+                    <option value={0}>-- Seleccionar Colaborador --</option>
+                    {employees.map((emp) => <option key={emp.id} value={emp.id}>{emp.full_name}</option>)}
+                  </select>
+                </div>
               )}
 
               <div className="grid grid-cols-2 gap-3">
-                <select value={form.remuneration_scheme} onChange={(e) => setForm({ ...form, remuneration_scheme: e.target.value })} className="px-3 py-2 border border-slate-200 rounded-xl text-sm bg-white">
-                  <option value="semanal">Semanal</option>
-                  <option value="mensual">Mensual</option>
-                  <option value="por_obra">Por Obra</option>
-                </select>
-                <select value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value })} className="px-3 py-2 border border-slate-200 rounded-xl text-sm bg-white">
-                  <option value="pagado">Pagado</option>
-                  <option value="programado">Programado</option>
-                </select>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Esquema de Pago</label>
+                  <select value={form.remuneration_scheme} onChange={(e) => setForm({ ...form, remuneration_scheme: e.target.value })} className="w-full px-3 py-2 border border-slate-200 rounded-xl text-sm bg-white">
+                    <option value="semanal">Semanal</option>
+                    <option value="mensual">Mensual</option>
+                    <option value="por_obra">Por Obra</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Estado</label>
+                  <select value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value })} className="w-full px-3 py-2 border border-slate-200 rounded-xl text-sm bg-white">
+                    <option value="pagado">Pagado</option>
+                    <option value="programado">Programado</option>
+                  </select>
+                </div>
               </div>
 
               <div className="grid grid-cols-2 gap-3">
-                <input type="number" step="0.01" required placeholder="Monto *" value={form.amount} onChange={(e) => setForm({ ...form, amount: Number(e.target.value) })} className="px-3 py-2 border border-slate-200 rounded-xl text-sm" />
-                <input type="date" required value={form.payment_date} onChange={(e) => setForm({ ...form, payment_date: e.target.value })} className="px-3 py-2 border border-slate-200 rounded-xl text-sm" />
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Monto ({sym}) *</label>
+                  <input type="number" step="0.01" required value={form.amount} onChange={(e) => setForm({ ...form, amount: Number(e.target.value) })} className="w-full px-3 py-2 border border-slate-200 rounded-xl text-sm" />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Fecha de Pago *</label>
+                  <input type="date" required value={form.payment_date} onChange={(e) => setForm({ ...form, payment_date: e.target.value })} className="w-full px-3 py-2 border border-slate-200 rounded-xl text-sm" />
+                </div>
               </div>
 
               <div className="grid grid-cols-2 gap-3">
-                <input type="date" value={form.next_scheduled_date} onChange={(e) => setForm({ ...form, next_scheduled_date: e.target.value })} className="px-3 py-2 border border-slate-200 rounded-xl text-sm" />
-                <input value={form.project_ref} onChange={(e) => setForm({ ...form, project_ref: e.target.value })} placeholder="Ref. Obra" className="px-3 py-2 border border-slate-200 rounded-xl text-sm" />
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Próxima Fecha</label>
+                  <input type="date" value={form.next_scheduled_date} onChange={(e) => setForm({ ...form, next_scheduled_date: e.target.value })} className="w-full px-3 py-2 border border-slate-200 rounded-xl text-sm" />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Ref. Obra / Proyecto</label>
+                  <input value={form.project_ref} onChange={(e) => setForm({ ...form, project_ref: e.target.value })} placeholder="Ej. COT-2026-001" className="w-full px-3 py-2 border border-slate-200 rounded-xl text-sm" />
+                </div>
               </div>
 
-              <input value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} placeholder="Observaciones" className="w-full px-3 py-2 border border-slate-200 rounded-xl text-sm" />
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Observaciones</label>
+                <input value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} className="w-full px-3 py-2 border border-slate-200 rounded-xl text-sm" />
+              </div>
 
               <div className="flex justify-end gap-2 pt-2">
                 <button type="button" onClick={() => setShowModal(false)} className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-semibold">Cancelar</button>
@@ -364,44 +397,34 @@ export const PayrollPage: React.FC<PayrollPageProps> = ({ settings }) => {
         </div>
       )}
 
-      {/* Modal Deduct / Cancel with Justification */}
+      {/* Modal Deduct / Cancel */}
       {adjustPayment && (
         <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl w-full max-w-md p-5 space-y-4 shadow-xl">
-            <h3 className="text-base font-bold text-slate-900">Descuento o Anulación de Pago</h3>
-            <p className="text-xs text-slate-500">
-              Colaborador: <strong>{adjustPayment.employee_name}</strong> • Monto actual: {formatCurrency(adjustPayment.amount, sym)}
-            </p>
+            <div className="border-b border-slate-100 pb-3">
+              <h3 className="text-base font-bold text-slate-900">Aplicar Descuento o Anulación</h3>
+              <p className="text-xs text-slate-500">
+                Colaborador: <strong>{adjustPayment.employee_name}</strong> • Monto actual: {formatCurrency(Number(adjustPayment.amount), sym)}
+              </p>
+            </div>
             <form onSubmit={handleAdjustSubmit} className="space-y-3">
-              <select
-                value={adjustForm.action_type}
-                onChange={(e) => setAdjustForm({ ...adjustForm, action_type: e.target.value as 'descontado' | 'anulado' })}
-                className="w-full px-3 py-2 border border-slate-200 rounded-xl text-sm bg-white"
-              >
-                <option value="descontado">Aplicar Descuento Parcial</option>
-                <option value="anulado">Anular Pago Total (No cumplió / Abandonó trabajo)</option>
-              </select>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Tipo de Ajuste *</label>
+                <select value={adjustForm.action_type} onChange={(e) => setAdjustForm({ ...adjustForm, action_type: e.target.value as 'descontado' | 'anulado' })} className="w-full px-3 py-2 border border-slate-200 rounded-xl text-sm bg-white">
+                  <option value="descontado">Aplicar Descuento Parcial (resta solo este monto)</option>
+                  <option value="anulado">Anular Pago Total</option>
+                </select>
+              </div>
               {adjustForm.action_type === 'descontado' && (
-                <input
-                  type="number"
-                  step="0.01"
-                  required
-                  min={1}
-                  max={adjustPayment.amount}
-                  placeholder="Monto a descontar *"
-                  value={adjustForm.deduction_amount || ''}
-                  onChange={(e) => setAdjustForm({ ...adjustForm, deduction_amount: Number(e.target.value) })}
-                  className="w-full px-3 py-2 border border-slate-200 rounded-xl text-sm"
-                />
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Monto a Descontar ({sym}) *</label>
+                  <input type="number" step="0.01" required min={0.01} max={Number(adjustPayment.amount)} value={adjustForm.deduction_amount || ''} onChange={(e) => setAdjustForm({ ...adjustForm, deduction_amount: Number(e.target.value) })} className="w-full px-3 py-2 border border-slate-200 rounded-xl text-sm" />
+                </div>
               )}
-              <textarea
-                rows={3}
-                required
-                placeholder="Justificación obligatoria (ej. No finalizó instalación / Abandono de labores)..."
-                value={adjustForm.justification}
-                onChange={(e) => setAdjustForm({ ...adjustForm, justification: e.target.value })}
-                className="w-full px-3 py-2 border border-slate-200 rounded-xl text-sm"
-              />
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Justificación Obligatoria *</label>
+                <textarea rows={3} required value={adjustForm.justification} onChange={(e) => setAdjustForm({ ...adjustForm, justification: e.target.value })} placeholder="Motivo del descuento o anulación..." className="w-full px-3 py-2 border border-slate-200 rounded-xl text-sm" />
+              </div>
               <div className="flex justify-end gap-2">
                 <button type="button" onClick={() => setAdjustPayment(null)} className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-semibold">Cancelar</button>
                 <button type="submit" className="px-4 py-2 rounded-xl bg-rose-600 text-white text-xs font-semibold cursor-pointer">Registrar Ajuste</button>

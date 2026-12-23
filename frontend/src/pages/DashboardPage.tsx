@@ -9,10 +9,12 @@ import {
   ArrowUpRight,
   FileDown,
   ShoppingBag,
+  Timer,
+  RefreshCw,
 } from 'lucide-react';
 import { apiFetch } from '../api';
 import { exportKPIsPDF, formatCurrency } from '../utils/exports';
-import type { AuthUser, CompanySettings } from '../types';
+import type { AuthUser, CompanySettings, ServiceRenewal } from '../types';
 import type { NavTab } from '../components/Layout';
 
 interface DashboardData {
@@ -48,13 +50,52 @@ interface DashboardPageProps {
   onNavigate: (tab: NavTab) => void;
 }
 
+const COLOR_MAP: Record<string, string> = {
+  blue: 'bg-blue-50 border-blue-200 text-blue-900',
+  emerald: 'bg-emerald-50 border-emerald-200 text-emerald-900',
+  amber: 'bg-amber-50 border-amber-200 text-amber-900',
+  rose: 'bg-rose-50 border-rose-200 text-rose-900',
+  indigo: 'bg-indigo-50 border-indigo-200 text-indigo-900',
+};
+
 export const DashboardPage: React.FC<DashboardPageProps> = ({ user, settings, onNavigate }) => {
   const [data, setData] = useState<DashboardData | null>(null);
+  const [renewals, setRenewals] = useState<ServiceRenewal[]>([]);
+  const [error, setError] = useState('');
   const sym = settings.currency_symbol || 'Q';
 
+  const loadDashboard = async () => {
+    setError('');
+    try {
+      const [d, r] = await Promise.all([
+        apiFetch<DashboardData>('/api/dashboard'),
+        apiFetch<ServiceRenewal[]>('/api/renewals').catch(() => []),
+      ]);
+      setData(d);
+      setRenewals(r);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'No se pudieron cargar las métricas del tablero.');
+    }
+  };
+
   useEffect(() => {
-    apiFetch<DashboardData>('/api/dashboard').then(setData).catch(() => {});
+    loadDashboard();
   }, []);
+
+  if (error) {
+    return (
+      <div className="bg-white rounded-2xl border border-rose-200 p-6 text-center space-y-3">
+        <p className="text-sm font-semibold text-rose-700">{error}</p>
+        <button
+          onClick={loadDashboard}
+          className="px-4 py-2 rounded-xl bg-blue-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+        >
+          <RefreshCw className="w-3.5 h-3.5" />
+          Reintentar carga
+        </button>
+      </div>
+    );
+  }
 
   if (!data) {
     return (
@@ -66,27 +107,36 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ user, settings, on
     );
   }
 
-  const conversionRate =
-    data.quoteStats.total_quotes > 0
-      ? Math.round((data.quoteStats.approved_count / data.quoteStats.total_quotes) * 100)
-      : 0;
+  const totalQuotes = Number(data.quoteStats?.total_quotes || 0);
+  const approvedCount = Number(data.quoteStats?.approved_count || 0);
+  const approvedAmount = Number(data.quoteStats?.approved_amount || 0);
+  const sentCount = Number(data.quoteStats?.sent_count || 0);
+  const directSalesAmount = Number(data.salesStats?.direct_sales_amount || 0);
+  const directSalesCount = Number(data.salesStats?.direct_sales_count || 0);
 
-  const maxCatAmount = Math.max(1, ...data.categoryBreakdown.map((c) => c.total_amount));
+  const conversionRate = totalQuotes > 0 ? Math.round((approvedCount / totalQuotes) * 100) : 0;
+  const maxCatAmount = Math.max(1, ...data.categoryBreakdown.map((c) => Number(c.total_amount || 0)));
+
   const kpiPerms = user.permissions?.kpis || [];
-  const hasKpi = (key: string) => user.role === 'super_admin' || kpiPerms.includes(key);
+  const hasKpi = (key: string) => user.role === 'super_admin' || kpiPerms.length === 0 || kpiPerms.includes(key);
+
+  const daysRemaining = (dueDate: string) => {
+    const diff = new Date(`${dueDate}T23:59:59`).getTime() - Date.now();
+    return Math.ceil(diff / (1000 * 60 * 60 * 24));
+  };
 
   const handleDownloadKPIs = () => {
     exportKPIsPDF(
       {
-        approvedAmount: data.quoteStats.approved_amount,
-        directSalesAmount: data.salesStats?.direct_sales_amount || 0,
-        totalQuotes: data.quoteStats.total_quotes,
-        approvedCount: data.quoteStats.approved_count,
+        approvedAmount,
+        directSalesAmount,
+        totalQuotes,
+        approvedCount,
         conversionRate,
-        lowStockCount: data.lowStockCount,
-        upcomingVisitsCount: data.upcomingVisitsCount,
-        payrollOutflow: data.payrollOutflow,
-        creditsPending: data.creditsPending,
+        lowStockCount: Number(data.lowStockCount || 0),
+        upcomingVisitsCount: Number(data.upcomingVisitsCount || 0),
+        payrollOutflow: Number(data.payrollOutflow || 0),
+        creditsPending: Number(data.creditsPending || 0),
         categories: data.categoryBreakdown,
         sellers: data.sellerPerformance,
       },
@@ -112,7 +162,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ user, settings, on
             <FileDown className="w-3.5 h-3.5" />
             Descargar KPIs PDF
           </button>
-          {user.role !== 'lector' && (
+          {user.role !== 'lector' && user.role !== 'taller' && (
             <button
               onClick={() => onNavigate('quotes')}
               className="px-4 py-2 rounded-xl bg-blue-700 hover:bg-blue-800 text-white text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer"
@@ -130,6 +180,48 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ user, settings, on
         </div>
       </div>
 
+      {/* Service Renewal Countdowns */}
+      {renewals.length > 0 && (
+        <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-3">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <Timer className="w-4 h-4 text-blue-700" />
+              <h2 className="text-sm font-bold text-slate-900">Contadores de Renovación de Servicios</h2>
+            </div>
+            {user.role === 'super_admin' && (
+              <button
+                onClick={() => onNavigate('admin')}
+                className="text-xs font-semibold text-blue-700 hover:underline cursor-pointer"
+              >
+                Administrar →
+              </button>
+            )}
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+            {renewals.map((r) => {
+              const days = daysRemaining(r.due_date);
+              const style = COLOR_MAP[r.color] || COLOR_MAP.blue;
+              return (
+                <div key={r.id} className={`rounded-2xl border p-4 space-y-1.5 ${style}`}>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-bold truncate">{r.title}</span>
+                    <span className="px-2 py-0.5 rounded-full bg-white/80 text-[11px] font-bold shrink-0">
+                      {days > 0 ? `${days} días` : days === 0 ? 'Vence hoy' : `Vencido (${Math.abs(days)}d)`}
+                    </span>
+                  </div>
+                  <p className="text-[11px] opacity-80">Vencimiento: {r.due_date} • Avisos configurados: {r.reminder_count}</p>
+                  <div className="flex flex-wrap gap-1.5 text-[10px] font-semibold">
+                    {r.notify_email ? <span className="px-1.5 py-0.5 rounded bg-white/70">Correo</span> : null}
+                    {r.notify_whatsapp ? <span className="px-1.5 py-0.5 rounded bg-white/70">WhatsApp</span> : null}
+                    {r.notify_system ? <span className="px-1.5 py-0.5 rounded bg-white/70">Sistema</span> : null}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
       {/* KPI Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         {hasKpi('kpi_sales') && (
@@ -143,9 +235,9 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ user, settings, on
                 <TrendingUp className="w-4 h-4" />
               </div>
             </div>
-            <p className="text-2xl font-bold text-slate-900 mt-3">{formatCurrency(data.quoteStats.approved_amount, sym)}</p>
+            <p className="text-2xl font-bold text-slate-900 mt-3">{formatCurrency(approvedAmount, sym)}</p>
             <p className="text-xs text-slate-500 mt-1">
-              {data.quoteStats.approved_count} de {data.quoteStats.total_quotes} cotizaciones ({conversionRate}% cierre)
+              {approvedCount} de {totalQuotes} cotizaciones ({conversionRate}% cierre)
             </p>
           </div>
         )}
@@ -161,11 +253,9 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ user, settings, on
                 <ShoppingBag className="w-4 h-4" />
               </div>
             </div>
-            <p className="text-2xl font-bold text-slate-900 mt-3">
-              {formatCurrency(data.salesStats?.direct_sales_amount || 0, sym)}
-            </p>
+            <p className="text-2xl font-bold text-slate-900 mt-3">{formatCurrency(directSalesAmount, sym)}</p>
             <p className="text-xs text-slate-500 mt-1">
-              {data.salesStats?.direct_sales_count || 0} órdenes • En seguimiento: {data.quoteStats.sent_count} cotiz.
+              {directSalesCount} órdenes • En seguimiento: {sentCount} cotiz.
             </p>
           </div>
         )}
@@ -220,7 +310,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ user, settings, on
                 <p className="text-xs text-slate-500">No hay elementos cotizados aún.</p>
               )}
               {data.categoryBreakdown.map((cat) => {
-                const pct = Math.round((cat.total_amount / maxCatAmount) * 100);
+                const pct = Math.round((Number(cat.total_amount) / maxCatAmount) * 100);
                 return (
                   <div key={cat.category}>
                     <div className="flex items-center justify-between text-xs mb-1.5">

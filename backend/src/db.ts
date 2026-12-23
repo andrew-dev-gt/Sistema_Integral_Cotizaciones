@@ -40,8 +40,17 @@ export async function execute(sql: string, params: unknown[] = []): Promise<mysq
   return result as mysql.ResultSetHeader;
 }
 
+async function ensureColumn(table: string, column: string, definition: string) {
+  const existing = await queryOne<{ COLUMN_NAME: string }>(
+    `SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?`,
+    [table, column]
+  );
+  if (!existing) {
+    await execute(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+  }
+}
+
 export async function initDatabase() {
-  // Ensure core tables exist (matches database/schema_mysql.sql)
   const ddlStatements = [
     `CREATE TABLE IF NOT EXISTS settings (
       id INT PRIMARY KEY,
@@ -63,7 +72,7 @@ export async function initDatabase() {
       full_name VARCHAR(150) NOT NULL,
       email VARCHAR(150) NOT NULL,
       phone VARCHAR(60) DEFAULT '',
-      role ENUM('super_admin', 'admin', 'vendedor', 'lector') NOT NULL DEFAULT 'vendedor',
+      role ENUM('super_admin', 'admin', 'vendedor', 'lector', 'taller') NOT NULL DEFAULT 'vendedor',
       active TINYINT(1) NOT NULL DEFAULT 1,
       remuneration_type ENUM('semanal', 'mensual', 'por_obra') NOT NULL DEFAULT 'mensual',
       base_salary DECIMAL(12,2) NOT NULL DEFAULT 0.00,
@@ -124,6 +133,7 @@ export async function initDatabase() {
       category ENUM('ventanas', 'puertas', 'barandas', 'portones', 'estructuras') NOT NULL,
       subcategory VARCHAR(100) DEFAULT '',
       floor_level VARCHAR(60) NOT NULL DEFAULT 'Nivel 1',
+      room_area VARCHAR(100) DEFAULT '',
       code VARCHAR(40) NOT NULL,
       name VARCHAR(200) NOT NULL,
       measure_mode ENUM('area', 'lineal') NOT NULL DEFAULT 'area',
@@ -137,7 +147,7 @@ export async function initDatabase() {
       quantity INT NOT NULL DEFAULT 1,
       material_cost DECIMAL(12,2) NOT NULL DEFAULT 0.00,
       labor_cost DECIMAL(12,2) NOT NULL DEFAULT 0.00,
-      margin_pct DECIMAL(6,2) NOT NULL DEFAULT 30.00,
+      margin_pct DECIMAL(12,2) NOT NULL DEFAULT 0.00,
       unit_price DECIMAL(12,2) NOT NULL DEFAULT 0.00,
       line_total DECIMAL(12,2) NOT NULL DEFAULT 0.00
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
@@ -152,6 +162,7 @@ export async function initDatabase() {
     `CREATE TABLE IF NOT EXISTS visits (
       id INT AUTO_INCREMENT PRIMARY KEY,
       client_id INT NOT NULL,
+      quote_id INT NULL,
       visit_type ENUM('toma_medidas', 'instalacion', 'seguimiento') NOT NULL DEFAULT 'toma_medidas',
       title VARCHAR(200) NOT NULL,
       scheduled_date VARCHAR(20) NOT NULL,
@@ -183,6 +194,7 @@ export async function initDatabase() {
       unit_cost DECIMAL(12,2) NOT NULL DEFAULT 0.00,
       supplier VARCHAR(150) DEFAULT '',
       location VARCHAR(100) DEFAULT '',
+      image_path VARCHAR(255) DEFAULT '',
       updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
     `CREATE TABLE IF NOT EXISTS inventory_movements (
@@ -208,6 +220,14 @@ export async function initDatabase() {
       justification TEXT,
       notes TEXT,
       registered_by INT NULL,
+      created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+    `CREATE TABLE IF NOT EXISTS payroll_history (
+      id INT AUTO_INCREMENT PRIMARY KEY,
+      payment_id INT NULL,
+      user_id INT NULL,
+      user_name VARCHAR(150) NOT NULL,
+      action_summary TEXT NOT NULL,
       created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
     `CREATE TABLE IF NOT EXISTS credits (
@@ -252,6 +272,8 @@ export async function initDatabase() {
       price DECIMAL(12,2) NOT NULL DEFAULT 0.00,
       unit VARCHAR(40) NOT NULL DEFAULT 'unidad',
       stock INT NOT NULL DEFAULT 0,
+      inventory_item_id INT NULL,
+      image_path VARCHAR(255) DEFAULT '',
       description TEXT,
       active TINYINT(1) NOT NULL DEFAULT 1,
       created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
@@ -266,6 +288,7 @@ export async function initDatabase() {
       discount_value DECIMAL(12,2) NOT NULL DEFAULT 0.00,
       discount_amount DECIMAL(12,2) NOT NULL DEFAULT 0.00,
       apply_tax TINYINT(1) NOT NULL DEFAULT 1,
+      tax_mode VARCHAR(20) NOT NULL DEFAULT 'add',
       tax_amount DECIMAL(12,2) NOT NULL DEFAULT 0.00,
       total DECIMAL(12,2) NOT NULL DEFAULT 0.00,
       payment_method VARCHAR(50) NOT NULL DEFAULT 'efectivo',
@@ -282,7 +305,31 @@ export async function initDatabase() {
       color_finish VARCHAR(100) DEFAULT '',
       quantity INT NOT NULL DEFAULT 1,
       unit_price DECIMAL(12,2) NOT NULL DEFAULT 0.00,
+      discount_amount DECIMAL(12,2) NOT NULL DEFAULT 0.00,
       line_total DECIMAL(12,2) NOT NULL DEFAULT 0.00
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+    `CREATE TABLE IF NOT EXISTS sales_audit_logs (
+      id INT AUTO_INCREMENT PRIMARY KEY,
+      sale_number VARCHAR(40) NOT NULL,
+      action VARCHAR(40) NOT NULL,
+      user_id INT NULL,
+      user_name VARCHAR(150) NOT NULL,
+      reason TEXT NOT NULL,
+      created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+    `CREATE TABLE IF NOT EXISTS service_renewals (
+      id INT AUTO_INCREMENT PRIMARY KEY,
+      title VARCHAR(200) NOT NULL,
+      due_date VARCHAR(20) NOT NULL,
+      reminder_count INT NOT NULL DEFAULT 3,
+      color VARCHAR(30) NOT NULL DEFAULT 'blue',
+      visible_roles_json TEXT,
+      notify_email TINYINT(1) NOT NULL DEFAULT 1,
+      notify_whatsapp TINYINT(1) NOT NULL DEFAULT 1,
+      notify_system TINYINT(1) NOT NULL DEFAULT 1,
+      alert_logs_json LONGTEXT,
+      created_by INT NULL,
+      created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
     `CREATE TABLE IF NOT EXISTS audit_logs (
       id INT AUTO_INCREMENT PRIMARY KEY,
@@ -299,6 +346,20 @@ export async function initDatabase() {
     await execute(ddl);
   }
 
+  // Safe migrations for existing Hostinger MySQL tables
+  try {
+    await execute("ALTER TABLE users MODIFY COLUMN role ENUM('super_admin', 'admin', 'vendedor', 'lector', 'taller') NOT NULL DEFAULT 'vendedor'");
+  } catch {
+    // Already updated
+  }
+  await ensureColumn('quote_items', 'room_area', "VARCHAR(100) DEFAULT ''");
+  await ensureColumn('visits', 'quote_id', 'INT NULL');
+  await ensureColumn('inventory_items', 'image_path', "VARCHAR(255) DEFAULT ''");
+  await ensureColumn('sales_products', 'inventory_item_id', 'INT NULL');
+  await ensureColumn('sales_products', 'image_path', "VARCHAR(255) DEFAULT ''");
+  await ensureColumn('sales_orders', 'tax_mode', "VARCHAR(20) NOT NULL DEFAULT 'add'");
+  await ensureColumn('sales_order_items', 'discount_amount', 'DECIMAL(12,2) NOT NULL DEFAULT 0.00');
+
   await seedInitialData();
 }
 
@@ -312,7 +373,7 @@ async function seedInitialData() {
   }
 
   const colorCount = await queryOne<{ c: number }>('SELECT COUNT(*) as c FROM colors');
-  if (!colorCount || colorCount.c === 0) {
+  if (!colorCount || Number(colorCount.c) === 0) {
     for (const [n, h] of [
       ['Blanco', '#ffffff'],
       ['Negro Mate', '#1e293b'],
@@ -327,7 +388,7 @@ async function seedInitialData() {
   }
 
   const subCount = await queryOne<{ c: number }>('SELECT COUNT(*) as c FROM subcategories');
-  if (!subCount || subCount.c === 0) {
+  if (!subCount || Number(subCount.c) === 0) {
     const defaults: Array<[string, string]> = [
       ['ventanas', 'Corrediza'],
       ['ventanas', 'Abatible'],
@@ -355,8 +416,8 @@ async function seedInitialData() {
   }
 
   const userCount = await queryOne<{ c: number }>('SELECT COUNT(*) as c FROM users');
-  if (!userCount || userCount.c === 0) {
-    const hash = (pw: string) => bcrypt.hashSync(pw, 10);
+  const hash = (pw: string) => bcrypt.hashSync(pw, 10);
+  if (!userCount || Number(userCount.c) === 0) {
     await execute(
       `INSERT INTO users (username, password_hash, full_name, email, phone, role, remuneration_type, base_salary, next_payment_date)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -375,7 +436,17 @@ async function seedInitialData() {
     await execute(
       `INSERT INTO users (username, password_hash, full_name, email, phone, role, remuneration_type, base_salary, next_payment_date)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      ['lector', hash('Lector123!'), 'Taller Consulta', 'taller@sic-empresa.com', '55550105', 'lector', 'mensual', 4200, '2026-12-15']
+      ['lector', hash('Lector123!'), 'Consulta General', 'lector@sic-empresa.com', '55550105', 'lector', 'mensual', 4200, '2026-12-15']
+    );
+  }
+
+  // Ensure Taller user exists
+  const tallerUser = await queryOne('SELECT id FROM users WHERE username = ?', ['taller']);
+  if (!tallerUser) {
+    await execute(
+      `INSERT IGNORE INTO users (username, password_hash, full_name, email, phone, role, remuneration_type, base_salary, next_payment_date)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ['taller', hash('Taller123!'), 'Jefe de Taller', 'taller@sic-empresa.com', '55550106', 'taller', 'mensual', 4800, '2026-12-15']
     );
   }
 }

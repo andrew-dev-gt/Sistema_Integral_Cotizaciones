@@ -93,11 +93,15 @@ export function exportQuotePDF(quote: Quote, settings: CompanySettings, mode: 'q
   const sortedItems = [...quote.items].sort((a, b) => (a.floor_level || '').localeCompare(b.floor_level || ''));
 
   const rows = sortedItems.map((it) => {
-    const mTotal = it.measure_mode === 'lineal' ? `${it.linear_meters} m lin.` : `${it.width}×${it.height}m (${(it.width * it.height).toFixed(2)} m²)`;
+    const w = Number(it.width || 0);
+    const h = Number(it.height || 0);
+    const lm = Number(it.linear_meters || 0);
+    const mTotal = it.measure_mode === 'lineal' ? `${lm} m lin.` : `${w}×${h}m (${(w * h).toFixed(2)} m²)`;
     const catLabel = `${it.category.toUpperCase()}${it.subcategory ? ` / ${it.subcategory}` : ''}`;
+    const locLabel = `${it.floor_level || 'Nivel 1'}${it.room_area ? `\n(${it.room_area})` : ''}`;
     if (mode === 'quote') {
       return [
-        it.floor_level || 'Nivel 1',
+        locLabel,
         it.code,
         `${catLabel}\n${it.name}`,
         `${mTotal}\n(${formatCurrency(it.price_per_meter || 0, sym)}/m)`,
@@ -107,7 +111,7 @@ export function exportQuotePDF(quote: Quote, settings: CompanySettings, mode: 'q
         formatCurrency(it.line_total, sym),
       ];
     }
-    return [it.floor_level || 'Nivel 1', it.code, `${catLabel} - ${it.name}`, mTotal, it.color_finish, it.material_spec, String(it.quantity)];
+    return [locLabel, it.code, `${catLabel} - ${it.name}`, mTotal, it.color_finish, it.material_spec, String(it.quantity)];
   });
 
   autoTable(doc, {

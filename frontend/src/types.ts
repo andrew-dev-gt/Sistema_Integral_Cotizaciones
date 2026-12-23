@@ -1,8 +1,16 @@
-export type UserRole = 'super_admin' | 'admin' | 'vendedor' | 'lector';
+export type UserRole = 'super_admin' | 'admin' | 'vendedor' | 'lector' | 'taller';
+
+export interface CrudPermission {
+  view: boolean;
+  create: boolean;
+  edit: boolean;
+  delete: boolean;
+}
 
 export interface UserPermissions {
   modules: string[];
   kpis: string[];
+  actions?: Record<string, CrudPermission>;
 }
 
 export interface AuthUser {
@@ -77,20 +85,21 @@ export interface QuoteItem {
   category: QuoteCategory;
   subcategory: string;
   floor_level: string;
+  room_area: string;
   code: string;
   name: string;
   measure_mode: 'area' | 'lineal';
-  width: number;
-  height: number;
-  linear_meters: number;
+  width: number | '';
+  height: number | '';
+  linear_meters: number | '';
   total_meters: number;
   price_per_meter: number;
   color_finish: string;
   material_spec: string;
   quantity: number;
-  material_cost: number;
-  labor_cost: number;
-  margin_pct: number;
+  material_cost: number | '';
+  labor_cost: number | '';
+  margin_pct: number | '';
   unit_price: number;
   line_total: number;
 }
@@ -145,6 +154,9 @@ export interface VisitAssignee {
 export interface Visit {
   id: number;
   client_id: number;
+  quote_id?: number | null;
+  quote_number?: string;
+  quote_project_name?: string;
   first_name: string;
   last_name: string;
   client_phone: string;
@@ -175,6 +187,7 @@ export interface InventoryItem {
   unit_cost: number;
   supplier: string;
   location: string;
+  image_path?: string;
   updated_at: string;
 }
 
@@ -207,6 +220,14 @@ export interface PayrollPayment {
   notes: string;
 }
 
+export interface PayrollHistoryEntry {
+  id: number;
+  payment_id: number;
+  user_name: string;
+  action_summary: string;
+  created_at: string;
+}
+
 export interface CreditPayment {
   id: number;
   credit_id: number;
@@ -215,6 +236,8 @@ export interface CreditPayment {
   payment_method: string;
   reference: string;
   notes: string;
+  registered_by_name?: string;
+  created_at?: string;
 }
 
 export interface CreditExtension {
@@ -251,6 +274,9 @@ export interface SalesProduct {
   price: number;
   unit: string;
   stock: number;
+  inventory_item_id?: number | null;
+  linked_inv_name?: string;
+  image_path?: string;
   description: string;
   active: number;
 }
@@ -265,6 +291,7 @@ export interface SalesOrderItem {
   color_finish: string;
   quantity: number;
   unit_price: number;
+  discount_amount?: number;
   line_total: number;
 }
 
@@ -281,10 +308,33 @@ export interface SalesOrder {
   discount_value: number;
   discount_amount: number;
   apply_tax: number;
+  tax_mode?: 'add' | 'included' | 'none';
   tax_amount: number;
   total: number;
   payment_method: string;
   notes: string;
   created_at: string;
   items: SalesOrderItem[];
+}
+
+export interface SalesAuditEntry {
+  id: number;
+  sale_number: string;
+  action: string;
+  user_name: string;
+  reason: string;
+  created_at: string;
+}
+
+export interface ServiceRenewal {
+  id: number;
+  title: string;
+  due_date: string;
+  reminder_count: number;
+  color: 'blue' | 'emerald' | 'amber' | 'rose' | 'indigo';
+  visible_roles: string[];
+  notify_email: number;
+  notify_whatsapp: number;
+  notify_system: number;
+  alert_logs: Array<{ channel: string; sent_at: string; sent_by: string; note: string }>;
 }
