@@ -1589,7 +1589,11 @@ app.get('/api/audit', authenticate, requireRole('super_admin'), async (_req, res
 const distPath = path.resolve(process.cwd(), 'dist');
 if (fs.existsSync(distPath)) {
   app.use(express.static(distPath));
-  app.get('/{*splat}', (_req, res) => {
+  app.get('*', (req, res, next) => {
+    if (req.path.startsWith('/api/')) {
+      next();
+      return;
+    }
     res.sendFile(path.join(distPath, 'index.html'));
   });
 }

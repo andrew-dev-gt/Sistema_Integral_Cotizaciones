@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { apiFetch, clearToken, getToken } from './api';
 import { LoginPage } from './components/LoginPage';
 import { MaintenancePage } from './components/MaintenancePage';
+import { NotFoundPage } from './components/NotFoundPage';
 import { GlobalPreloader } from './components/GlobalPreloader';
 import { Layout, type NavTab } from './components/Layout';
 import { DashboardPage } from './pages/DashboardPage';
@@ -143,12 +144,29 @@ export function App() {
     };
   }, [user]);
 
+  const normalizedPath = pathname.replace(/\/+$/, '') || '/';
+
   // Root route (/) shows Maintenance / Coming Soon page
-  if (pathname === '/' || pathname === '') {
+  if (normalizedPath === '/') {
     return (
       <>
         <GlobalPreloader />
         <MaintenancePage />
+      </>
+    );
+  }
+
+  // Unknown routes show 404 Not Found page
+  if (normalizedPath !== '/login') {
+    return (
+      <>
+        <GlobalPreloader />
+        <NotFoundPage
+          onGoHome={() => {
+            window.history.pushState({}, '', '/');
+            setPathname('/');
+          }}
+        />
       </>
     );
   }
